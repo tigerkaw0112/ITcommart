@@ -52,7 +52,6 @@ pipeline {
                     echo "Preparing environment configuration..."
 
                     // Load credentials from Jenkins
-                    // ตรวจสอบให้แน่ใจว่าคุณสร้าง Credentials ID นี้ใน Jenkins แล้ว
                     withCredentials([
                         string(credentialsId: 'MYSQL_ROOT_PASSWORD', variable: 'MYSQL_ROOT_PASS'),
                         string(credentialsId: 'MYSQL_PASSWORD', variable: 'MYSQL_PASS')
@@ -120,7 +119,7 @@ EOF
             steps {
                 script {
                     echo "Waiting for services to start..."
-                    sh 'sleep 20' // รอให้ MySQL และ API start เสร็จสมบูรณ์
+                    sh 'sleep 30' // เพิ่มเวลา sleep เริ่มต้นเล็กน้อย
 
                     echo "Performing health check..."
 
@@ -130,7 +129,8 @@ EOF
 
                         # Wait for API to be ready (Check /categories endpoint)
                         echo "Checking API connection..."
-                        timeout 60 bash -c 'until curl -s -f http://localhost:3001/categories > /dev/null; do sleep 5; echo "Waiting for API..."; done' || exit 1
+                        # แก้ไขตรงนี้: เพิ่มเวลา Timeout เป็น 300 วินาที (5 นาที)
+                        timeout 180 bash -c 'until curl -s -f http://localhost:3001/categories > /dev/null; do sleep 5; echo "Waiting for API (MySQL importing)..."; done' || exit 1
 
                         # Check products endpoint
                         echo "Checking Products endpoint..."

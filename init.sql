@@ -223,7 +223,7 @@ CREATE TABLE `users` (
 INSERT INTO `users` (`id`, `username`, `email`, `password_hash`, `role`, `created_at`) VALUES
 (1, 'testuser', 'test@example.com', 'hashed_password', 'user', '2025-12-07 17:34:22'),
 (2, 'sora', 'sora@gmail.com', '123456', 'user', '2025-12-07 18:15:40'),
-(3, 'admin', 'pe@gmail.com', '1234567', 'user', '2025-12-07 21:24:56');
+(3, 'admin', 'pe@gmail.com', '1234567', 'admin', '2025-12-07 21:24:56');
 
 -- --------------------------------------------------------
 
