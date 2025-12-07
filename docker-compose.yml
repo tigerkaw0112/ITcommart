@@ -1,0 +1,99 @@
+version: '3.8'
+
+services:
+  # ------------------------------------
+  # 1. Database (MySQL)
+  # ------------------------------------
+  mysql:
+    image: mysql:8.0
+    # บรรทัดล่างนี้สำหรับคนใช้ Mac M1/M2 ถ้า Run ไม่ผ่านให้เอา Comment ออก
+    # platform: linux/amd64 
+    container_name: it_shop_mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      MYSQL_DATABASE: ${MYSQL_DATABASE}
+      MYSQL_USER: ${MYSQL_USER}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD}
+      TZ: Asia/Bangkok
+    ports:
+      - "${MYSQL_PORT:-3306}:3306"
+    volumes:
+      - mysql_data:/var/lib/mysql
+      # ถ้ามีไฟล์ init.sql ให้เอาบรรทัดล่างนี้ออก Comment
+      # - ./init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    networks:
+      - it_shop_network
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
+      timeout: 20s
+      retries: 10
+
+  # ------------------------------------
+  # 2. Database GUI (phpMyAdmin)
+  # ------------------------------------
+  phpmyadmin:
+    image: phpmyadmin/phpmyadmin:latest
+    container_name: it_shop_pma
+    restart: unless-stopped
+    environment:
+      PMA_HOST: mysql
+      PMA_PORT: 3306
+      UPLOAD_LIMIT: 256M
+    ports:
+      - "${PHPMYADMIN_PORT:-8888}:80"
+    depends_on:
+      - mysql
+    networks:
+      - it_shop_network
+
+  # ------------------------------------
+  # 3. Backend (Node.js API)
+  # ------------------------------------
+  api:
+    build: ./01_api  # ⚠️ ตรวจสอบว่าชื่อโฟลเดอร์ Backend ของคุณชื่อนี้ไหม
+    container_name: it_shop_api
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      PORT: 3001
+      # สำคัญ: ใน Docker ต้องเรียกชื่อ Service (mysql) แทน localhost
+      DB_HOST: mysql 
+      DB_PORT: 3306
+      DB_USER: ${MYSQL_USER}
+      DB_PASSWORD: ${MYSQL_PASSWORD}
+      DB_NAME: ${MYSQL_DATABASE}
+      TZ: Asia/Bangkok
+    ports:
+      - "${API_PORT:-3001}:3001"
+    depends_on:
+      mysql:
+        condition: service_healthy
+    networks:
+      - it_shop_network
+
+  # ------------------------------------
+  # 4. Frontend (Next.js)
+  # ------------------------------------
+  frontend:
+    build:
+      context: ./02_frontend # ⚠️ ตรวจสอบว่าชื่อโฟลเดอร์ Frontend ของคุณชื่อนี้ไหม
+    container_name: it_shop_frontend
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      # ส่งค่า URL ของ API ไปให้ Frontend (เผื่อใช้)
+      NEXT_PUBLIC_API_URL: http://localhost:3001
+    ports:
+      - "${FRONTEND_PORT:-3000}:3000"
+    depends_on:
+      - api
+    networks:
+      - it_shop_network
+
+volumes:
+  mysql_data:
+
+networks:
+  it_shop_network:
+    driver: bridge

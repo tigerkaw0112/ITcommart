@@ -1,0 +1,198 @@
+pipeline {
+    agent any
+
+    triggers {
+        // Poll SCM as fallback if webhook fails
+        pollSCM('H/2 * * * *')
+    }
+
+    environment {
+        // Build Information
+        BUILD_TAG = "${env.BUILD_NUMBER}"
+        GIT_COMMIT_SHORT = sh(returnStdout: true, script: 'git rev-parse --short HEAD').trim()
+    }
+
+    parameters {
+        booleanParam(
+            name: 'CLEAN_VOLUMES',
+            defaultValue: true,
+            description: 'Remove volumes (clears database)'
+        )
+        string(
+            name: 'API_HOST',
+            defaultValue: 'http://localhost:3001',
+            description: 'Public URL for the API (Used by Frontend)'
+        )
+    }
+
+    stages {
+        stage('Checkout') {
+            steps {
+                script {
+                    echo "Checking out IT Shop code..."
+                    checkout scm
+                    echo "Deploying to production environment"
+                    echo "Build: ${BUILD_TAG}, Commit: ${GIT_COMMIT_SHORT}"
+                }
+            }
+        }
+
+        stage('Validate') {
+            steps {
+                script {
+                    echo "Validating Docker Compose configuration..."
+                    sh 'docker compose config'
+                }
+            }
+        }
+
+        stage('Prepare Environment') {
+            steps {
+                script {
+                    echo "Preparing environment configuration..."
+
+                    // Load credentials from Jenkins
+                    // ตรวจสอบให้แน่ใจว่าคุณสร้าง Credentials ID นี้ใน Jenkins แล้ว
+                    withCredentials([
+                        string(credentialsId: 'MYSQL_ROOT_PASSWORD', variable: 'MYSQL_ROOT_PASS'),
+                        string(credentialsId: 'MYSQL_PASSWORD', variable: 'MYSQL_PASS')
+                    ]) {
+                        // Create .env file for IT Shop
+                        sh """
+                            cat > .env <<EOF
+# Database Config
+MYSQL_ROOT_PASSWORD=${MYSQL_ROOT_PASS}
+MYSQL_DATABASE=it_shop_db
+MYSQL_USER=user
+MYSQL_PASSWORD=${MYSQL_PASS}
+
+# Ports
+MYSQL_PORT=3306
+PHPMYADMIN_PORT=8888
+API_PORT=3001
+FRONTEND_PORT=3000
+
+# Backend Config
+NODE_ENV=production
+DB_HOST=mysql
+DB_PORT=3306
+DB_NAME=it_shop_db
+DB_USER=user
+DB_PASSWORD=${MYSQL_PASS}
+
+# Frontend Config
+NEXT_PUBLIC_API_URL=${params.API_HOST}
+EOF
+                        """
+                    }
+
+                    echo "Environment configuration created"
+                    sh 'echo ".env file created successfully"'
+                }
+            }
+        }
+
+        stage('Deploy') {
+            steps {
+                script {
+                    echo "Deploying IT Shop using Docker Compose..."
+
+                    // Stop existing containers
+                    def downCommand = 'docker compose down'
+                    if (params.CLEAN_VOLUMES) {
+                        echo "WARNING: Removing volumes (database will be cleared)"
+                        downCommand = 'docker compose down -v'
+                    }
+                    sh downCommand
+
+                    // Build and start services
+                    sh """
+                        docker compose build --no-cache
+                        docker compose up -d
+                    """
+
+                    echo "Deployment completed"
+                }
+            }
+        }
+
+        stage('Health Check') {
+            steps {
+                script {
+                    echo "Waiting for services to start..."
+                    sh 'sleep 20' // รอให้ MySQL และ API start เสร็จสมบูรณ์
+
+                    echo "Performing health check..."
+
+                    sh """
+                        # Check if containers are running
+                        docker compose ps
+
+                        # Wait for API to be ready (Check /categories endpoint)
+                        echo "Checking API connection..."
+                        timeout 60 bash -c 'until curl -s -f http://localhost:3001/categories > /dev/null; do sleep 5; echo "Waiting for API..."; done' || exit 1
+
+                        # Check products endpoint
+                        echo "Checking Products endpoint..."
+                        curl -f http://localhost:3001/products > /dev/null || exit 1
+
+                        echo "Health check passed!"
+                    """
+                }
+            }
+        }
+
+        stage('Verify Deployment') {
+            steps {
+                script {
+                    echo "Verifying all services..."
+
+                    sh """
+                        echo "=== Container Status ==="
+                        docker compose ps
+
+                        echo ""
+                        echo "=== Service Logs (last 20 lines) ==="
+                        docker compose logs --tail=20
+
+                        echo ""
+                        echo "=== Deployed Services ==="
+                        echo "Frontend: http://localhost:3000"
+                        echo "API: http://localhost:3001"
+                        echo "phpMyAdmin: http://localhost:8888"
+                    """
+                }
+            }
+        }
+    }
+
+    post {
+        success {
+            echo "✅ IT Shop Deployment completed successfully!"
+            echo "Build: ${BUILD_TAG}"
+            echo "Commit: ${GIT_COMMIT_SHORT}"
+            echo ""
+            echo "Access your application:"
+            echo "  - Frontend: http://localhost:3000"
+            echo "  - API: http://localhost:3001"
+            echo "  - phpMyAdmin: http://localhost:8888"
+        }
+
+        failure {
+            echo "❌ Deployment failed!"
+
+            script {
+                echo "Printing container logs for debugging..."
+                sh 'docker compose logs --tail=50 || true'
+            }
+        }
+
+        always {
+            echo "Cleaning up old Docker resources..."
+            sh """
+                # Remove dangling images to save space
+                docker image prune -f
+            """
+        }
+    }
+}
