@@ -21,7 +21,7 @@ services:
     volumes:
       - mysql_data:/var/lib/mysql
       # ถ้ามีไฟล์ init.sql ให้เอาบรรทัดล่างนี้ออก Comment
-      # - ./init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+      - ./init.sql:/docker-entrypoint-initdb.d/init.sql:ro
     networks:
       - it_shop_network
     healthcheck:
