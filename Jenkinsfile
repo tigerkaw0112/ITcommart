@@ -130,7 +130,7 @@ EOF
                         # Wait for API to be ready (Check /categories endpoint)
                         echo "Checking API connection..."
                         # แก้ไขตรงนี้: เพิ่มเวลา Timeout เป็น 300 วินาที (5 นาที)
-                        timeout 180 bash -c 'until curl -s -f http://localhost:3001/categories > /dev/null; do sleep 5; echo "Waiting for API (MySQL importing)..."; done' || exit 1
+                        timeout 180 bash -c 'until curl -s -f curl -f http://localhost:3001/health > /dev/null; do sleep 5; echo "Waiting for API (MySQL importing)..."; done' || exit 1
 
                         # Check products endpoint
                         echo "Checking Products endpoint..."

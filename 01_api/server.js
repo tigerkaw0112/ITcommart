@@ -1,66 +1,91 @@
-// server.js
+// server.js (รวม db.js ไว้ในนี้แล้ว)
+require('dotenv').config(); // โหลดค่าจาก .env
+
 const express = require('express');
+const mysql = require('mysql2');
 const cors = require('cors');
 const bodyParser = require('body-parser');
-const db = require('./db'); 
-const jwt = require('jsonwebtoken'); // ใช้แค่ jwt
+const jwt = require('jsonwebtoken');
 
 const app = express();
-const PORT = 3001;
-const SECRET_KEY = 'my_super_secret_key_1234'; 
+
+// ==========================================
+// 1. ตั้งค่า Config & Database (ส่วนที่เคยอยู่ db.js)
+// ==========================================
+
+// ใช้ Port จาก Env หรือถ้าไม่มีใช้ 3001
+const PORT = Number(process.env.API_PORT || 3001);
+const SECRET_KEY = process.env.JWT_SECRET || 'my_super_secret_key_1234';
 
 // Middleware
 app.use(cors());
 app.use(bodyParser.json());
+app.use(express.urlencoded({ extended: true })); // เพิ่มเพื่อให้รองรับ Form Data
+
+// สร้าง Connection Pool (รองรับ Docker ด้วย process.env)
+const pool = mysql.createPool({
+    host: process.env.DB_HOST || 'localhost',
+    user: process.env.DB_USER || 'root',
+    password: process.env.DB_PASSWORD || '',
+    database: process.env.DB_NAME || 'it_shop_db',
+    port: Number(process.env.DB_PORT || 3306),
+    waitForConnections: true,
+    connectionLimit: 10,
+    queueLimit: 0
+});
+
+// แปลงให้เป็น Promise เพื่อให้ใช้ await db.query() ได้เหมือนเดิม
+const db = pool.promise();
 
 // ==========================================
-// 🔐 Authentication APIs (แบบไม่ Hash)
+// 2. Health Check API (แนะนำให้มีสำหรับ Jenkins)
+// ==========================================
+app.get('/health', async (req, res) => {
+    try {
+        const [rows] = await db.query('SELECT 1 AS ok');
+        res.json({ status: 'ok', db_connection: rows[0].ok === 1 });
+    } catch (e) {
+        console.error('Health Check Error:', e.message);
+        res.status(500).json({ status: 'error', message: e.message });
+    }
+});
+
+// ==========================================
+// 3. Authentication APIs
 // ==========================================
 
-// 1. Register (สมัครสมาชิก)
+// Register
 app.post('/register', async (req, res) => {
     const { username, email, password } = req.body;
     try {
-        // เช็คอีเมลซ้ำ
         const [existing] = await db.query('SELECT * FROM users WHERE email = ?', [email]);
         if (existing.length > 0) {
             return res.status(400).json({ message: 'Email already exists' });
         }
-
-        // บันทึกลง Database ตรงๆ (ไม่ Hash)
         await db.query(
             'INSERT INTO users (username, email, password_hash, role) VALUES (?, ?, ?, ?)',
             [username, email, password, 'user']
         );
-
         res.json({ message: 'User registered successfully' });
     } catch (err) {
         res.status(500).json({ error: err.message });
     }
 });
 
-// 2. Login (เข้าสู่ระบบ)
+// Login
 app.post('/login', async (req, res) => {
-    const { username, password } = req.body; // รับ username แทน email
-
+    const { username, password } = req.body;
     try {
-        // แก้ SQL ให้หาจาก username
         const [users] = await db.query('SELECT * FROM users WHERE username = ?', [username]);
         const user = users[0];
 
-        if (!user) {
-            return res.status(401).json({ message: 'Invalid email or password' });
+        if (!user || password !== user.password_hash) {
+            return res.status(401).json({ message: 'Invalid username or password' });
         }
 
-        // เช็ครหัสผ่านตรงๆ (String Comparison)
-        if (password !== user.password_hash) {
-            return res.status(401).json({ message: 'Invalid email or password' });
-        }
-
-        // สร้าง Token
         const token = jwt.sign(
-            { id: user.id, username: user.username, role: user.role }, 
-            SECRET_KEY, 
+            { id: user.id, username: user.username, role: user.role },
+            SECRET_KEY,
             { expiresIn: '1h' }
         );
 
@@ -71,9 +96,10 @@ app.post('/login', async (req, res) => {
 });
 
 // ==========================================
-// 🛒 Shop APIs (เหมือนเดิม)
+// 4. Shop APIs
 // ==========================================
 
+// Get All Categories
 app.get('/categories', async (req, res) => {
     try {
         const [rows] = await db.query('SELECT * FROM categories');
@@ -83,9 +109,10 @@ app.get('/categories', async (req, res) => {
     }
 });
 
+// Get Products (Search & Filter)
 app.get('/products', async (req, res) => {
     const { search, category_id } = req.query;
-    let sql = 'SELECT * FROM products WHERE 1=1'; 
+    let sql = 'SELECT * FROM products WHERE 1=1';
     let params = [];
 
     if (search) {
@@ -104,23 +131,28 @@ app.get('/products', async (req, res) => {
     }
 });
 
+// Get Single Product
 app.get('/products/:id', async (req, res) => {
     const { id } = req.params;
     try {
         const [rows] = await db.query('SELECT * FROM products WHERE id = ?', [id]);
         if (rows.length === 0) return res.status(404).json({ message: 'Product not found' });
-        res.json(rows[0]); 
+        res.json(rows[0]);
     } catch (err) {
         res.status(500).json({ error: err.message });
     }
 });
 
-// Cart APIs
+// ==========================================
+// 5. Cart APIs
+// ==========================================
+
+// Add to Cart
 app.post('/cart', async (req, res) => {
     const { user_id, product_id, quantity } = req.body;
     try {
         const [existing] = await db.query(
-            'SELECT * FROM cart_items WHERE user_id = ? AND product_id = ?', 
+            'SELECT * FROM cart_items WHERE user_id = ? AND product_id = ?',
             [user_id, product_id]
         );
         if (existing.length > 0) {
@@ -140,6 +172,7 @@ app.post('/cart', async (req, res) => {
     }
 });
 
+// Update Cart
 app.put('/cart', async (req, res) => {
     const { user_id, product_id, quantity } = req.body;
     try {
@@ -153,6 +186,7 @@ app.put('/cart', async (req, res) => {
     }
 });
 
+// Remove from Cart
 app.delete('/cart/:user_id/:product_id', async (req, res) => {
     const { user_id, product_id } = req.params;
     try {
@@ -166,6 +200,7 @@ app.delete('/cart/:user_id/:product_id', async (req, res) => {
     }
 });
 
+// Get Cart Items
 app.get('/cart/:user_id', async (req, res) => {
     const { user_id } = req.params;
     try {
@@ -183,12 +218,16 @@ app.get('/cart/:user_id', async (req, res) => {
     }
 });
 
-// Checkout API
+// ==========================================
+// 6. Checkout & Orders APIs
+// ==========================================
+
+// Checkout (Transaction)
 app.post('/checkout', async (req, res) => {
-    const { user_id, address } = req.body; 
-    const connection = await db.getConnection();
+    const { user_id, address } = req.body;
+    const connection = await db.getConnection(); // ขอ Connection แยกเพื่อทำ Transaction
     try {
-        await connection.beginTransaction(); 
+        await connection.beginTransaction();
         const [cartItems] = await connection.query(
             'SELECT c.product_id, c.quantity, p.price FROM cart_items c JOIN products p ON c.product_id = p.id WHERE c.user_id = ?',
             [user_id]
@@ -208,17 +247,17 @@ app.post('/checkout', async (req, res) => {
             [orderDetailsValues]
         );
         await connection.query('DELETE FROM cart_items WHERE user_id = ?', [user_id]);
-        await connection.commit(); 
+        await connection.commit();
         res.json({ message: 'Order placed', order_id: orderId });
     } catch (err) {
-        await connection.rollback(); 
+        await connection.rollback();
         res.status(500).json({ error: err.message });
     } finally {
         connection.release();
     }
 });
 
-// Orders History API
+// Order History
 app.get('/orders/:user_id', async (req, res) => {
     const { user_id } = req.params;
     try {
@@ -253,25 +292,22 @@ app.get('/orders/:user_id', async (req, res) => {
         });
         res.json(Array.from(ordersMap.values()));
     } catch (err) {
-        console.error(err);
         res.status(500).json({ error: err.message });
     }
 });
 
-// 10. API เพิ่มสินค้าใหม่ (Create Product)
+// ==========================================
+// 7. Product Management APIs (Create, Update, Delete)
+// ==========================================
+
 app.post('/products', async (req, res) => {
-    // รับค่า specifications เป็น Object จากหน้าบ้าน
     const { category_id, name, description, price, stock, image_url, specifications } = req.body;
-
     try {
-        // แปลง Object เป็น JSON String ก่อนยัดลง Database
         const specsJSON = JSON.stringify(specifications || {});
-
         const [result] = await db.query(
             'INSERT INTO products (category_id, name, description, price, stock, image_url, specifications) VALUES (?, ?, ?, ?, ?, ?, ?)',
             [category_id, name, description, price, stock, image_url, specsJSON]
         );
-
         res.json({ message: 'Product created successfully', id: result.insertId });
     } catch (err) {
         res.status(500).json({ error: err.message });
@@ -281,22 +317,18 @@ app.post('/products', async (req, res) => {
 app.put('/products/:id', async (req, res) => {
     const { id } = req.params;
     const { category_id, name, description, price, stock, image_url, specifications } = req.body;
-
     try {
         const specsJSON = JSON.stringify(specifications || {});
-
         await db.query(
             'UPDATE products SET category_id=?, name=?, description=?, price=?, stock=?, image_url=?, specifications=? WHERE id=?',
             [category_id, name, description, price, stock, image_url, specsJSON, id]
         );
-
         res.json({ message: 'Product updated successfully' });
     } catch (err) {
         res.status(500).json({ error: err.message });
     }
 });
 
-// 12. API ลบสินค้า (Delete Product)
 app.delete('/products/:id', async (req, res) => {
     const { id } = req.params;
     try {
@@ -307,36 +339,31 @@ app.delete('/products/:id', async (req, res) => {
     }
 });
 
-// 13. API สำหรับ Flash Sale (จำลองข้อมูลลดราคา)
+// Flash Sale Mockup
 app.get('/flash-sale', async (req, res) => {
     try {
-        // ดึงสินค้ามาสุ่มสัก 6 ชิ้น (ORDER BY RAND() อาจช้าถ้าระบบใหญ่มาก แต่สำหรับ Demo ใช้ได้ครับ)
         const [products] = await db.query('SELECT * FROM products ORDER BY RAND() LIMIT 6');
-        
-        // จำลองข้อมูล Flash Sale (เพราะ Database เราไม่มี column ส่วนลด)
         const flashSaleProducts = products.map(p => {
-            // สุ่มเปอร์เซ็นต์ลดราคา 10% - 50%
             const discountPercent = Math.floor(Math.random() * (50 - 10 + 1)) + 10;
             const originalPrice = p.price * (100 / (100 - discountPercent));
-            
-            // ตั้งเวลาจบ Flash Sale (สมมติว่าจบในอีก 2 วัน)
             const endTime = new Date();
-            endTime.setDate(endTime.getDate() + 2); 
-
+            endTime.setDate(endTime.getDate() + 2);
             return {
                 ...p,
-                original_price: originalPrice, // ราคาเต็ม (ปลอม)
+                original_price: originalPrice,
                 discount_percent: discountPercent,
                 end_time: endTime
             };
         });
-
         res.json(flashSaleProducts);
     } catch (err) {
         res.status(500).json({ error: err.message });
     }
 });
 
+// ==========================================
+// 8. Start Server
+// ==========================================
 app.listen(PORT, () => {
     console.log(`Server running on port ${PORT}`);
 });
