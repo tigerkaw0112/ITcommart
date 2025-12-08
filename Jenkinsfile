@@ -20,7 +20,7 @@ pipeline {
         )
         string(
             name: 'API_HOST',
-            defaultValue: 'http://localhost:3001',
+            defaultValue: 'http://192.168.56.1:3001',
             description: 'Public URL for the API (Used by Frontend)'
         )
     }
